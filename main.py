@@ -158,109 +158,206 @@ class DDIM(nn.Module):
     def __init__(self,in_dim,out_dim):
         super().__init__()
         self.config = MambaConfig(d_model=args.hidden, n_layers=args.layer)
+        self.time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.proj_xt = nn.Linear(in_dim, args.hidden)
         self.epsilon = Mamba(self.config)
+        self.proj_out = nn.Linear(args.hidden, out_dim)
+
         beta0 = 1e-4
         ite = 1000
-        alpha_bar = 1
+        alpha_bar = 1.0
         for i in range(ite):
             beta = 0.02*i/ite + beta0
             alpha = 1-beta
             alpha_bar *= alpha
-        
-        self.alpha_bar = alpha_bar
-    
+        self.register_buffer("alpha_bar", torch.tensor(alpha_bar, dtype=torch.float32))
+
     def forward(self,x):
         eps = torch.randn_like(x)
-        xt = np.sqrt(self.alpha_bar)*x+np.sqrt(1-self.alpha_bar)*eps
-        epst = self.epsilon(xt)
-        x0 = (xt-np.sqrt(1-self.alpha_bar)*epst)/np.sqrt(self.alpha_bar)
+        xt = torch.sqrt(self.alpha_bar)*x+torch.sqrt(1-self.alpha_bar)*eps
+
+        b = x.shape[0]
+        t = torch.rand(b, device=x.device, dtype=x.dtype)
+        t_emb = self.time_emb(t.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt) + t_emb
+        h = self.epsilon(h)
+        epst = self.proj_out(h)
+
+        x0 = (xt-torch.sqrt(1-self.alpha_bar)*epst)/torch.sqrt(self.alpha_bar)
+        x0 = x + self.alpha_bar*x0 # residual connection
         return eps,epst,x0
 
 class FlowMatching(nn.Module):
     def __init__(self,in_dim,out_dim):
         super().__init__()
         self.config = MambaConfig(d_model=args.hidden, n_layers=args.layer)
+        self.time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.proj_xt = nn.Linear(in_dim, args.hidden)
         self.epsilon = Mamba(self.config)
-        self.t = nn.Parameter(torch.rand(1))
-    
+        self.proj_out = nn.Linear(args.hidden, out_dim)
+
     def forward(self,x):
         eps = torch.randn_like(x)
         v = x-eps
-        xt = (1-self.t)*x+self.t*eps
-        vt = self.epsilon(xt)
-        x0 = xt+self.t*vt
+        b = x.shape[0]
+        t = torch.rand(b, device=x.device, dtype=x.dtype)
+        t_3d = t[:,None,None]
+        xt = (1-t_3d)*x + t_3d*eps
+
+        t_emb = self.time_emb(t.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt) + t_emb
+        h = self.epsilon(h)
+        vt = self.proj_out(h)
+
+        x0 = xt + t_3d*vt
         return v,vt,x0
 
 class RectifiedFlow(nn.Module):
     def __init__(self,in_dim,out_dim):
         super().__init__()
         self.config = MambaConfig(d_model=args.hidden, n_layers=args.layer)
+        self.time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.proj_xt = nn.Linear(in_dim, args.hidden)
         self.epsilon = Mamba(self.config)
-        self.t1 = nn.Parameter(torch.rand(1))
-        self.t2 = nn.Parameter(torch.rand(1))
-    
+        self.proj_out = nn.Linear(args.hidden, out_dim)
+
     def forward(self,x):
-        # flow matching
         eps = torch.randn_like(x)
         v = x-eps
-        xt = (1-self.t1)*x+self.t1*eps
-        vt = self.epsilon(xt)
-        x1 = xt+self.t1*vt
-        # reflow
+        b = x.shape[0]
+        t1 = torch.rand(b, device=x.device, dtype=x.dtype)
+        t1_3d = t1[:,None,None]
+        xt = (1-t1_3d)*x + t1_3d*eps
+
+        t_emb1 = self.time_emb(t1.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt) + t_emb1
+        h = self.epsilon(h)
+        vt = self.proj_out(h)
+        x1 = xt + t1_3d*vt
+
         v = x-x1
-        xt = (1-self.t2)*x+self.t2*x1
-        vt = self.epsilon(xt)
-        x0 = xt+self.t2*vt
+        t2 = torch.rand(b, device=x.device, dtype=x.dtype)
+        t2_3d = t2[:,None,None]
+        xt = (1-t2_3d)*x + t2_3d*x1
+
+        t_emb2 = self.time_emb(t2.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt) + t_emb2
+        h = self.epsilon(h)
+        vt = self.proj_out(h)
+        x0 = xt + t2_3d*vt
         return v,vt,x0
 
 class Consistency(nn.Module):
     def __init__(self,in_dim,out_dim):
         super().__init__()
         self.config = MambaConfig(d_model=args.hidden, n_layers=args.layer)
+        self.time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.proj_xt = nn.Linear(in_dim, args.hidden)
         self.epsilon = Mamba(self.config)
-        self.t1 = nn.Parameter(torch.rand(1))
-        self.t2 = nn.Parameter(torch.rand(1))
-    
+        self.proj_out = nn.Linear(args.hidden, out_dim)
+
     def forward(self,x):
-        # flow matching
         eps = torch.randn_like(x)
-        xt1 = (1-self.t1)*x+self.t1*eps
-        vt1 = self.epsilon(xt1)
-        x01 = xt1+self.t1*vt1
-        # another flow matching
+        b = x.shape[0]
+        t1 = torch.rand(b, device=x.device, dtype=x.dtype)
+        t1_3d = t1[:,None,None]
+        xt1 = (1-t1_3d)*x + t1_3d*eps
+
+        t_emb1 = self.time_emb(t1.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt1) + t_emb1
+        h = self.epsilon(h)
+        vt1 = self.proj_out(h)
+        x01 = xt1 + t1_3d*vt1
+
         eps = torch.randn_like(x)
-        xt2 = (1-self.t2)*x+self.t2*eps
-        vt2= self.epsilon(xt2)
-        x02 = xt2+self.t2*vt2
+        t2 = torch.rand(b, device=x.device, dtype=x.dtype)
+        t2_3d = t2[:,None,None]
+        xt2 = (1-t2_3d)*x + t2_3d*eps
+
+        t_emb2 = self.time_emb(t2.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt2) + t_emb2
+        h = self.epsilon(h)
+        vt2= self.proj_out(h)
+        x02 = xt2 + t2_3d*vt2
         return x01,x02
 
 class SchrodingerBridge(nn.Module):
     def __init__(self,in_dim,out_dim):
         super().__init__()
         self.config = MambaConfig(d_model=args.hidden, n_layers=args.layer)
+        self.time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.proj_xt = nn.Linear(in_dim, args.hidden)
         self.epsilon = Mamba(self.config)
-        self.t1 = nn.Parameter(torch.rand(1))
-        self.t2 = nn.Parameter(torch.rand(1))
+
+        self.f_time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.g_time_emb = nn.Sequential(
+            nn.Linear(1, args.hidden),
+            nn.SiLU(),
+            nn.Linear(args.hidden, args.hidden)
+        )
+        self.proj_f = nn.Linear(in_dim, args.hidden)
+        self.proj_g = nn.Linear(in_dim, args.hidden)
         self.f = Mamba(self.config)
         self.g = Mamba(self.config)
+        self.proj_f_out = nn.Linear(args.hidden, out_dim)
+        self.proj_g_out = nn.Linear(args.hidden, out_dim)
         self.sigma = 0.1
-    
+
     def forward(self,x):
-        # flow matching
         eps = torch.randn_like(x)
         v = x-eps
-        xt = (1-self.t1)*x+self.t1*eps
-        vt = self.epsilon(xt)
-        x1 = xt+self.t1*vt
-        # forward
-        drift = self.sigma*torch.sqrt(self.t2*(1-self.t2))*torch.randn_like(x)
-        xt = (1-self.t2)*x+self.t2*x1+drift # brownian bridge
-        vf = (x1-xt)/(1-self.t2)
-        vft = self.f(xt)
-        # backward
-        vg = (x-xt)/self.t2
-        vgt = self.g(xt)
-        x0 = xt+self.t2*vgt
+        b = x.shape[0]
+        t1 = torch.rand(b, device=x.device, dtype=x.dtype)
+        t1_3d = t1[:,None,None]
+        xt = (1-t1_3d)*x + t1_3d*eps
+
+        t_emb1 = self.time_emb(t1.unsqueeze(-1)).unsqueeze(1)
+        h = self.proj_xt(xt) + t_emb1
+        h = self.epsilon(h)
+        vt = self.proj_f_out(h)
+        x1 = xt + t1_3d*vt
+
+        t2 = torch.rand(b, device=x.device, dtype=x.dtype)
+        t2_3d = t2[:,None,None]
+        drift = self.sigma*torch.sqrt(t2_3d*(1-t2_3d))*torch.randn_like(x)
+        xt = (1-t2_3d)*x + t2_3d*x1 + drift
+        vf = (x1-xt)/(1-t2_3d)
+
+        tf_emb = self.f_time_emb(t2.unsqueeze(-1)).unsqueeze(1)
+        hf = self.proj_f(xt) + tf_emb
+        hf = self.f(hf)
+        vft = self.proj_f_out(hf)
+
+        vg = (x-xt)/t2_3d
+        tg_emb = self.g_time_emb(t2.unsqueeze(-1)).unsqueeze(1)
+        hg = self.proj_g(xt) + tg_emb
+        hg = self.g(hg)
+        vgt = self.proj_g_out(hg)
+        x0 = xt + t2_3d*vgt
         return vf,vft,vg,vgt,x0
 
 class Net(nn.Module):
@@ -308,10 +405,11 @@ def nnclassifier(xt,yt,xv,yv):
     yt = torch.Tensor(yt)
     opt = torch.optim.Adam(clf.parameters(),lr=args.lr,weight_decay=args.wd)
     lambda1 = 1
-    if args.model == 'Consistency' or args.model == 'SchrodingerBridge':
-        lambda2 = 1
-    else:
+    if args.model == 'DDIM' or args.model == 'FlowMatching':
         lambda2 = 0.1
+    else:
+        lambda2 = 1
+    
     if args.cuda:
         clf = clf.cuda()
         xt = xt.cuda()
