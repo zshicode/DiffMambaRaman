@@ -52,21 +52,21 @@ $$x_t=\sqrt{\bar\alpha_t}x_0+\sqrt{1-\bar\alpha_t}\epsilon$$
 
 where $\bar\alpha_t=\prod^{t}_{s=1}\alpha_s$. Let $\epsilon_t$ denotes a neural network, DDPM is trained by minimize the diffusion error
 
-$$L_d=\|\epsilon-\epsilon_t(x_t)\|^2$$
+$$L_d=\|\epsilon-\epsilon_t(x_t,t)\|^2$$
 
 Then, the backward iteration
 
-$$x_{t-1}=\frac{1}{\sqrt{\alpha_t}}\left(x_t-\frac{1-\alpha_t}{\sqrt{1-\bar\alpha_t}}\epsilon_t(x_t)\right)+\sigma_t\epsilon$$
+$$x_{t-1}=\frac{1}{\sqrt{\alpha_t}}\left(x_t-\frac{1-\alpha_t}{\sqrt{1-\bar\alpha_t}}\epsilon_t(x_t,t)\right)+\sigma_t\epsilon$$
 
 Usually, DDPM sets $\sigma_t=\sqrt{\beta_t}$.
 
-To improve the efficiency of diffusion, DDIM (denoising diffusion implicit model) removes $\sigma_t\epsilon$ to solve backward iteration in a few-step manner. Replace $\epsilon$ in one-step forward equation by $\epsilon_t(x_t)$, we reconstruct $x_0$ as
+To improve the efficiency of diffusion, DDIM (denoising diffusion implicit model) removes $\sigma_t\epsilon$ to solve backward iteration in a few-step manner. Replace $\epsilon$ in one-step forward equation by $\epsilon_t(x_t,t)$, we reconstruct $x_0$ as
 
-$$\hat x_0=\frac{x_t-\sqrt{1-\bar\alpha_t}\epsilon_t(x_t)}{\sqrt{\bar\alpha_t}}$$
+$$\hat x_0=\frac{x_t-\sqrt{1-\bar\alpha_t}\epsilon_t(x_t,t)}{\sqrt{\bar\alpha_t}}$$
 
 Then
 
-$$x_{t-1}=\sqrt{\bar\alpha_{t-1}}\hat x_0+\sqrt{1-\bar\alpha_{t-1}}\epsilon_t(x_t)$$
+$$x_{t-1}=\sqrt{\bar\alpha_{t-1}}\hat x_0+\sqrt{1-\bar\alpha_{t-1}}\epsilon_t(x_t,t)$$
 
 Our work adopts DDIM as a representation learning model rather than a generative model, thus we only need to compute $\hat x_0$ to minimize the reconstruction error along with the diffusion error.
 
@@ -78,7 +78,7 @@ $$x_t=(1-t)x_0+t\epsilon$$
 
 where $t\sim U(0,1)$. Different from DDPM/DDIM, flow matching derives velocity field as $v=x_0-\epsilon$, and trains a neural network $v_t$ to fit velocity field by minimizing the diffusion error
 
-$$L_d=\|v_t(x_t)-(x_0-\epsilon)\|^2$$
+$$L_d=\|v_t(x_t,t)-(x_0-\epsilon)\|^2$$
 
 As
 
@@ -86,7 +86,7 @@ $$x_t=(1-t)x_0+t\epsilon=(1-t)x_0+t(x_0-v)=x_0-tv$$
 
 $x_0$ can be reconstructed by
 
-$$\hat x_0=x_t+tv_t(x_t)$$
+$$\hat x_0=x_t+tv_t(x_t,t)$$
 
 ### Rectified flow
 
@@ -102,7 +102,7 @@ Although this cycle can be continued by iterating $x_k=(1-t_k)x_0+t_kx_{k-1}$, n
 
 Rectified flow derives velocity field as $v=x_0-x_1$, and trains a neural network $v_t$ to fit velocity field by minimizing the diffusion error
 
-$$L_d=\|v_t(x_t)-(x_0-x_1)\|^2$$
+$$L_d=\|v_t(x_t,t)-(x_0-x_1)\|^2$$
 
 As
 
@@ -110,7 +110,7 @@ $$x_t=(1-t_2)x_0+t_2x_1=(1-t_2)x_0+t_2(x_0-v)=x_0-t_2v$$
 
 $x_0$ can be reconstructed by
 
-$$\hat x_0=x_t+t_2v_t(x_t)$$
+$$\hat x_0=x_t+t_2v_t(x_t,t)$$
 
 ### Consistency model
 
@@ -140,9 +140,9 @@ $$x_t=(1-t_2)x_0+t_2x_1+\sigma\sqrt{t_2(1-t_2)}\epsilon$$
 
 The forward velocity $v_f=(x_1-x_t)/(1-t_2)$ is fitted by forward network $v_{ft}$, and the backward velocity $v_g=(x_0-x_t)/t_2$ is fitted by backward network $v_{gt}$.
 
-$$L_d=\|v_{ft}(x_t)-v_f\|^2+\|v_{gt}(x_t)-v_g\|^2$$
+$$L_d=\|v_{ft}(x_t,t)-v_f\|^2+\|v_{gt}(x_t,t)-v_g\|^2$$
 
-$$\hat x_0=x_t+t_2v_{gt}(x_t)$$
+$$\hat x_0=x_t+t_2v_{gt}(x_t,t)$$
 
 ### Diffusion for representation learning
 
